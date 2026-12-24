@@ -20,7 +20,7 @@ export default function Settings() {
   const [newApiKey, setNewApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [validating, setValidating] = useState(false);
-  const [keyStatus, setKeyStatus] = useState<'idle' | 'success' | 'error'>('idle');
+  const [keyStatus, setKeyStatus] = useState<{ success: boolean; message: string } | null>(null);
   const [newCategory, setNewCategory] = useState('');
   const [categories, setCategories] = useState<string[]>(state.prefs.customCategories);
   const [newWalletName, setNewWalletName] = useState('');
@@ -32,15 +32,15 @@ export default function Settings() {
   const handleUpdateApiKey = async () => {
     if (!newApiKey.trim()) return;
     setValidating(true);
-    setKeyStatus('idle');
-    const valid = await validateApiKey(newApiKey.trim());
-    if (valid) {
-      saveApiKey(newApiKey.trim());
-      dispatch({ type: 'SET_API_KEY', payload: newApiKey.trim() });
-      setKeyStatus('success');
+    setKeyStatus(null);
+    const result = await validateApiKey(newApiKey);
+    if ('key' in result) {
+      saveApiKey(result.key);
+      dispatch({ type: 'SET_API_KEY', payload: result.key });
+      setKeyStatus({ success: true, message: 'API Key ပြောင်းလဲပြီး' });
       setNewApiKey('');
     } else {
-      setKeyStatus('error');
+      setKeyStatus({ success: false, message: result.error });
     }
     setValidating(false);
   };
@@ -199,15 +199,24 @@ export default function Settings() {
                 className="input"
                 placeholder="API Key အသစ် ထည့်ပါ..."
                 value={newApiKey}
-                onChange={e => { setNewApiKey(e.target.value); setKeyStatus('idle'); }}
+                disabled={validating}
+                onChange={e => { setNewApiKey(e.target.value); setKeyStatus(null); }}
                 style={{ fontFamily: 'monospace', fontSize: '1rem', paddingRight: '42px' }}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
               />
               <button onClick={() => setShowKey(v => !v)} style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}>
                 {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
-            {keyStatus === 'success' && <div className="alert alert-success text-my" style={{ fontSize: '0.8125rem' }}><CheckCircle size={14} />API Key ပြောင်းလဲပြီး</div>}
-            {keyStatus === 'error' && <div className="alert alert-error text-my" style={{ fontSize: '0.8125rem' }}>❌ API Key မှားနေပါတယ်</div>}
+            {keyStatus && (
+              <div role="status" className={`alert ${keyStatus.success ? 'alert-success' : 'alert-error'} text-my`} style={{ fontSize: '0.8125rem' }}>
+                {keyStatus.success && <CheckCircle size={14} />}
+                {keyStatus.message}
+              </div>
+            )}
             <button
               id="btn-update-api-key"
               className="btn btn-primary"

@@ -43,8 +43,11 @@ const DEFAULT_CATEGORIES = [
   'ဖုန်း/အင်တာနက်', 'မီး/ရေ', 'အဝတ်အထည်', 'ဖျော်ဖြေရေး', 'အခြားကုန်ကျ'
 ];
 
-// Use proxy in production (Vercel), direct in local dev
 const PROXY_URL = '/api/gemini';
+
+function cleanApiKey(key: string): string {
+  return key.replace(/[\s\u200B-\u200D]/g, '');
+}
 
 function buildSystemPrompt(currencyCode: CurrencyCode = 'MMK', products: Product[] = [], wallets: Wallet[] = [], defaultWalletId: string = 'wallet_kpay'): string {
   const cur = CURRENCIES[currencyCode];
@@ -233,7 +236,7 @@ async function callGemini(apiKey: string, contents: object[]): Promise<string> {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-API-Key': apiKey,
+      'X-API-Key': cleanApiKey(apiKey),
     },
     body: JSON.stringify({ contents }),
   });
@@ -356,24 +359,29 @@ Write a brief, encouraging 2-3 sentence summary in Burmese. Use "${cur.nameMy}" 
 
 // ─── Key validation ───────────────────────────────────────────────────────────
 
-export const validateApiKey = async (apiKey: string): Promise<boolean> => {
-  const cleanKey = apiKey.replace(/\s/g, '');
-  if (!cleanKey.startsWith('AIza') || cleanKey.length < 30) return false;
+const invalidKey = 'API Key ကို Google AI Studio မှ အပြည့်အစုံ ပြန်ကူးပြီး ထည့်ပါ။';
+const keyValidationErrors = new Map([
+  ['invalid_key', invalidKey],
+  ['unauthenticated', 'Google က API Key ကို အတည်မပြုနိုင်ပါ။ Key အသစ်ဆိုလျှင် ၁ မိနစ်စောင့်ပြီး ပြန်စမ်းပါ။'],
+  ['access_denied', 'ဒီ Key နဲ့ Gemini API သုံးခွင့်မရပါ။ Google AI Studio မှာ project နဲ့ Key ရဲ့ သုံးခွင့်တွေကို စစ်ပါ။'],
+  ['rate_limited', 'Gemini API အသုံးပြုမှု ကန့်သတ်ချက် ပြည့်နေပါတယ်။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။'],
+]);
+const verificationUnavailable = 'Gemini API Key ကို အခု အတည်မပြုနိုင်ပါ။ အင်တာနက်လိုင်း စစ်ပြီး ခဏနေ ပြန်စမ်းပါ။';
+
+export const validateApiKey = async (apiKey: string): Promise<{ key: string } | { error: string }> => {
+  const key = cleanApiKey(apiKey);
+  if (!key) return { error: 'API Key ထည့်ပါ။' };
+  if (!/^[\x21-\x7e]+$/.test(key)) return { error: invalidKey };
 
   try {
-    const res = await fetch(PROXY_URL, {
+    const res = await fetch(`${PROXY_URL}/validate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-API-Key': cleanKey },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: 'Hi' }] }],
-      }),
+      headers: { 'X-API-Key': key },
     });
-    const data = await res.json() as any;
-    const errMsg: string = data?.error?.message || '';
-    if (errMsg.includes('API_KEY_INVALID') || errMsg.includes('API key not valid')) return false;
-    return res.ok || !errMsg.includes('API_KEY_INVALID');
+    const data: { valid?: boolean; error?: string } | null = await res.json();
+    if (res.ok && data?.valid === true) return { key };
+    return { error: keyValidationErrors.get(data?.error ?? '') ?? verificationUnavailable };
   } catch {
-    // Network error — don't block the user, let them try
-    return true;
+    return { error: verificationUnavailable };
   }
 };

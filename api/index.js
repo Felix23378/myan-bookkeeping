@@ -22,6 +22,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 // ── Gemini fallback model list ────────────────────────
+const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 const GEMINI_MODEL_FALLBACKS = [
   'gemini-3.1-flash-lite',
   'gemini-3-flash-preview',
@@ -36,15 +37,52 @@ function isOverloadError(status, data) {
   return /503|overload|high demand|try again later|UNAVAILABLE|RESOURCE_EXHAUSTED|quota/i.test(msg);
 }
 
+function getGeminiKey(req) {
+  const key = req.get('x-api-key');
+  return key && /^[\x21-\x7e]+$/.test(key) ? key : null;
+}
+
+// Check credentials with ListModels without depending on generation quota or a model ID.
+app.post('/api/gemini/validate', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const apiKey = getGeminiKey(req);
+  if (!apiKey) return res.status(400).json({ error: 'invalid_key' });
+
+  try {
+    const response = await fetch(`${GEMINI_MODELS_URL}?pageSize=1`, {
+      headers: { 'x-goog-api-key': apiKey },
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await response.json();
+    if (response.ok && Array.isArray(data.models)) return res.json({ valid: true });
+
+    if (response.status === 400) {
+      const { error } = data;
+      if (error?.details?.some(detail => detail.reason === 'API_KEY_INVALID')) {
+        return res.status(400).json({ error: 'invalid_key' });
+      }
+      if (error?.status === 'FAILED_PRECONDITION') {
+        return res.status(403).json({ error: 'access_denied' });
+      }
+    }
+    if (response.status === 401) return res.status(401).json({ error: 'unauthenticated' });
+    if (response.status === 403) return res.status(403).json({ error: 'access_denied' });
+    if (response.status === 429) return res.status(429).json({ error: 'rate_limited' });
+  } catch {
+    // Upstream connection and response failures use the same retryable error.
+  }
+  return res.status(502).json({ error: 'unavailable' });
+});
+
 // ── Gemini proxy ─────────────────────────────────────
 // Terminates the TLS connection to Google's API on behalf
 // of the frontend, keeping the user's Gemini key out of
 // browser-visible CORS preflight headers in production.
 // Automatically tries each fallback model on overload errors.
 app.post('/api/gemini', async (req, res) => {
-  const apiKey = req.headers['x-api-key'];
+  const apiKey = getGeminiKey(req);
 
-  if (!apiKey || !apiKey.startsWith('AIza')) {
+  if (!apiKey) {
     return res.status(400).json({ error: 'Missing or invalid API key' });
   }
 
@@ -59,10 +97,10 @@ app.post('/api/gemini', async (req, res) => {
   for (const model of GEMINI_MODEL_FALLBACKS) {
     try {
       const geminiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        `${GEMINI_MODELS_URL}/${model}:generateContent`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
           body: JSON.stringify({ contents }),
         }
       );

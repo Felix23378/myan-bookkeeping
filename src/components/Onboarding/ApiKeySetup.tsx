@@ -78,23 +78,16 @@ export default function ApiKeySetup() {
   const [error, setError] = useState('');
 
   const handleValidate = async () => {
-    // Strip ALL whitespace — spaces/newlines are common when copy-pasting on mobile
-    const cleanKey = apiKey.replace(/\s/g, '');
-    if (!cleanKey) { setError('API Key ထည့်ပါ'); return; }
-    if (!cleanKey.startsWith('AIza')) {
-      setError('API Key မှားနေပါ — "AIza" ဖြင့် စသင့်သည် (အလျားစစ်: ' + cleanKey.length + ' chars)');
-      return;
-    }
     setValidating(true);
     setError('');
-    const valid = await validateApiKey(cleanKey);
-    if (valid) {
-      saveApiKey(cleanKey);
+    const result = await validateApiKey(apiKey);
+    if ('key' in result) {
+      saveApiKey(result.key);
       saveUserPrefs({ onboardingComplete: true });
-      dispatch({ type: 'SET_API_KEY', payload: cleanKey });
+      dispatch({ type: 'SET_API_KEY', payload: result.key });
       dispatch({ type: 'SET_PREFS', payload: { onboardingComplete: true } });
     } else {
-      setError('API Key မှားနေပါတယ်။ Google AI Studio မှ ပြန်ကူးယူပြီး ထည့်ပါ။ (Key: AIza... ဖြင့် စသည်)');
+      setError(result.error);
     }
     setValidating(false);
   };
@@ -140,12 +133,15 @@ export default function ApiKeySetup() {
                     id="input-api-key"
                     type={showKey ? 'text' : 'password'}
                     className="input input-with-icon input-with-end-icon"
-                    placeholder="AIzaSy..."
+                    placeholder="API Key ထည့်ပါ..."
                     value={apiKey}
+                    disabled={validating}
                     onChange={e => { setApiKey(e.target.value); setError(''); }}
                     style={{ fontFamily: 'monospace', fontSize: '0.875rem' }}
                     autoComplete="off"
                     autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                   />
                   <button type="button" className="input-end-icon" onClick={() => setShowKey(v => !v)} style={{ right: 12, position: 'absolute', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}>
                     {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
